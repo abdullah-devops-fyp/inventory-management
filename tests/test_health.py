@@ -14,3 +14,11 @@ def test_info():
     response = client.get("/api/info")
     assert response.status_code == 200
     assert response.json()["runtime"] == "python"
+
+
+def test_metrics():
+    client.get("/health")
+    response = client.get("/metrics")
+    assert response.status_code == 200
+    assert "http_requests_total" in response.text
+    assert "http_request_duration_seconds" in response.text

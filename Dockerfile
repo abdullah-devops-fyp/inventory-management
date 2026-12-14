@@ -1,4 +1,4 @@
-FROM python:3.12.9-slim
+FROM python:3.12.16-slim
 
 WORKDIR /app
 
@@ -6,7 +6,8 @@ ENV PYTHONDONTWRITEBYTECODE=1
 ENV PYTHONUNBUFFERED=1
 
 COPY requirements.txt ./
-RUN grep -vE '^(pytest|httpx)' requirements.txt > /tmp/requirements-prod.txt \
+RUN apt-get update && apt-get upgrade -y --no-install-recommends && rm -rf /var/lib/apt/lists/* \
+  && grep -vE '^(pytest|httpx)' requirements.txt > /tmp/requirements-prod.txt \
   && pip install --no-cache-dir -r /tmp/requirements-prod.txt \
   && rm -f /tmp/requirements-prod.txt
 

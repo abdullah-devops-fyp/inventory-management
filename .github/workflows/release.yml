@@ -1,0 +1,114 @@
+name: Release
+
+on:
+  push:
+    branches:
+      - main
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  build-scan-publish:
+    name: Test, Build, Trivy Scan and Publish to GHCR
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+
+      - name: Run unit tests
+        run: pytest
+
+      - name: Set lowercase image reference
+        id: vars
+        run: |
+          OWNER_LOWER=$(echo "${{ github.repository_owner }}" | tr '[:upper:]' '[:lower:]')
+          IMAGE_REF="ghcr.io/${OWNER_LOWER}/inventory-management:${{ github.sha }}"
+          echo "image_ref=${IMAGE_REF}" >> "$GITHUB_OUTPUT"
+
+      - name: Build Docker image
+        run: >-
+          docker build
+          --label "org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}"
+          --label "org.opencontainers.image.revision=${{ github.sha }}"
+          -t "${{ steps.vars.outputs.image_ref }}" .
+
+      - name: Run Trivy JSON scan for audit summary
+        uses: aquasecurity/trivy-action@v0.36.0
+        with:
+          image-ref: ${{ steps.vars.outputs.image_ref }}
+          format: json
+          output: trivy-report.json
+          exit-code: "0"
+
+      - name: Generate scan summary JSON
+        if: always()
+        run: |
+          python - << 'EOF'
+          import datetime, json, os
+          report = json.load(open("trivy-report.json")) if os.path.exists("trivy-report.json") else {"Results": []}
+          counts = {"CRITICAL": 0, "HIGH": 0, "MEDIUM": 0, "LOW": 0, "UNKNOWN": 0}
+          for r in report.get("Results") or []:
+              for v in r.get("Vulnerabilities") or []:
+                  sev = (v.get("Severity") or "UNKNOWN").upper()
+                  counts[sev if sev in counts else "UNKNOWN"] += 1
+          summary = {
+              "commitSha": os.environ["GITHUB_SHA"],
+              "imageRef": os.environ["IMAGE_REF"],
+              "scannedAt": datetime.datetime.now(datetime.timezone.utc).isoformat(),
+              "scannerVersion": "trivy-action@v0.36.0",
+              "scanStatus": "completed" if os.path.exists("trivy-report.json") else "error",
+              "criticalCount": counts["CRITICAL"],
+              "highCount": counts["HIGH"],
+              "mediumCount": counts["MEDIUM"],
+              "lowCount": counts["LOW"],
+              "unknownCount": counts["UNKNOWN"],
+              "policyResult": "blocked" if (counts["CRITICAL"] + counts["HIGH"]) > 0 else "passed",
+              "workflowRunUrl": f"{os.environ['GITHUB_SERVER_URL']}/{os.environ['GITHUB_REPOSITORY']}/actions/runs/{os.environ['GITHUB_RUN_ID']}",
+              "reportRef": "trivy-scan-report",
+          }
+          with open("scan-summary.json", "w") as f:
+              json.dump(summary, f, indent=2)
+          print(json.dumps(summary, indent=2))
+          EOF
+        env:
+          IMAGE_REF: ${{ steps.vars.outputs.image_ref }}
+
+      - name: Upload Trivy scan report artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: trivy-scan-report
+          path: |
+            trivy-report.json
+            scan-summary.json
+          retention-days: 14
+
+      - name: Enforce Trivy security gate (block CRITICAL/HIGH)
+        uses: aquasecurity/trivy-action@v0.36.0
+        with:
+          image-ref: ${{ steps.vars.outputs.image_ref }}
+          format: table
+          severity: CRITICAL,HIGH
+          exit-code: "1"
+
+      - name: Log in to GitHub Container Registry
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Push SHA-tagged image to GHCR
+        run: docker push "${{ steps.vars.outputs.image_ref }}"
