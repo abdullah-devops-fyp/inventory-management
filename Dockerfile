@@ -1,4 +1,4 @@
-FROM python:3.12.16-slim
+FROM python:3.12.16-alpine3.25
 
 WORKDIR /app
 
@@ -6,12 +6,13 @@ ENV PYTHONDONTWRITEBYTECODE=1
 ENV PYTHONUNBUFFERED=1
 
 COPY requirements.txt ./
-RUN apt-get update && apt-get upgrade -y --no-install-recommends && rm -rf /var/lib/apt/lists/* \
+RUN apk upgrade --no-cache \
   && grep -vE '^(pytest|httpx)' requirements.txt > /tmp/requirements-prod.txt \
   && pip install --no-cache-dir -r /tmp/requirements-prod.txt \
-  && rm -f /tmp/requirements-prod.txt
+  && rm -f /tmp/requirements-prod.txt \
+  && pip uninstall -y pip setuptools wheel 2>/dev/null || true
 
-RUN useradd --create-home --uid 10001 appuser
+RUN adduser -D -u 10001 appuser
 
 COPY --chown=appuser:appuser app ./app
 
