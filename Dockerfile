@@ -6,11 +6,13 @@ ENV PYTHONDONTWRITEBYTECODE=1
 ENV PYTHONUNBUFFERED=1
 
 COPY requirements.txt ./
+# requirements.txt holds runtime dependencies only (tests use requirements-dev.txt).
+# pip, setuptools and wheel are removed afterwards: they are not needed at runtime
+# and were the source of HIGH CVEs in the base image (ADR 0020).
+# The uninstall is grouped so `|| true` can never hide a failed install.
 RUN apk upgrade --no-cache \
-  && grep -vE '^(pytest|httpx)' requirements.txt > /tmp/requirements-prod.txt \
-  && pip install --no-cache-dir -r /tmp/requirements-prod.txt \
-  && rm -f /tmp/requirements-prod.txt \
-  && pip uninstall -y pip setuptools wheel 2>/dev/null || true
+  && pip install --no-cache-dir -r requirements.txt \
+  && (pip uninstall -y pip setuptools wheel || true)
 
 RUN adduser -D -u 10001 appuser
 
